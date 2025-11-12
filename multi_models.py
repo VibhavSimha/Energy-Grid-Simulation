@@ -22,7 +22,9 @@ MODELS = [
         'name': 'turbine',
         'path': os.path.join("models", "38-eolic-obj", "EolicOBJ.obj"),
         'offset': (0.0, 0.0, 0.0),
-        'rot_y': -90.0
+        'rot_y': -90.0,
+        'rot_x': 0.0,
+        'rot_z': 0.0,
     },
     {
         'name': 'solar_panels',
@@ -33,7 +35,22 @@ MODELS = [
             "10781_Solar-Panels_V1.obj"
         ),
         'offset': (2.5, 0.0, 0.0),
-        'rot_y': 0.0
+        'rot_y': 0.0,
+        'rot_x': 60.0,
+        'rot_z': 0.0,
+    },
+    {
+        'name': 'powerplant',
+        'path': os.path.join(
+            "models",
+            "nuclear-power-plant",
+            "ImageToStl.com_aes",
+            "aes.obj"
+        ),
+        'offset': (5, 0.0, 0.0),
+        'rot_y': 0.0,
+        'rot_x': 90.0,
+        'rot_z': 0.0,
     }
 ]
 # -------------------------
@@ -106,6 +123,8 @@ class ModelInstance:
         self.path = config['path']
         self.offset = tuple(config.get('offset', (0.0, 0.0, 0.0)))
         self.rot_y = float(config.get('rot_y', 0.0))
+        self.rot_z = float(config.get('rot_z', 0.0))
+        self.rot_x = float(config.get('rot_x', 0.0))
         self.vbo = None
         self.vao = None
         self.vertex_count = 0
@@ -176,7 +195,11 @@ class ModelInstance:
 
         T_center = Matrix44.from_translation(-center)
         S = Matrix44.from_scale(Vector3([scale]*3))
-        rot = Matrix44.from_y_rotation(np.radians(self.rot_y))
+        Rx=Matrix44.from_x_rotation(np.radians(self.rot_x))
+        Ry=Matrix44.from_y_rotation(np.radians(self.rot_y))
+        Rz=Matrix44.from_z_rotation(np.radians(self.rot_z))
+        
+        rot = Rz*Ry*Rx
         T_offset = Matrix44.from_translation(Vector3(self.offset))
         self.model_matrix = (T_offset * S * rot * T_center).astype('f4')
 
