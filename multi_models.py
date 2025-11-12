@@ -22,7 +22,15 @@ MODELS = [
         'name': 'turbine',
         'path': os.path.join("models", "38-eolic-obj", "EolicOBJ.obj"),
         'offset': (0.0, 0.0, 0.0),
-        'rot_y': -90.0,
+        'rot_y': 0.0,
+        'rot_x': 0.0,
+        'rot_z': 0.0,
+    },
+    {
+        'name': 'turbine',
+        'path': os.path.join("models", "38-eolic-obj", "EolicOBJ.obj"),
+        'offset': (-0.6, 0.0, 0.0),
+        'rot_y': 0.0,
         'rot_x': 0.0,
         'rot_z': 0.0,
     },
@@ -51,7 +59,32 @@ MODELS = [
         'rot_y': 0.0,
         'rot_x': 90.0,
         'rot_z': 0.0,
-    }
+    },
+    {
+        'name': 'Coal Power Plant',
+        'path': os.path.join(
+            "models",
+            "Thermal",
+            "coal_power_station.obj"
+        ),
+        'offset': (7.5, 0.0, 0.0),
+        'rot_y': 0.0,
+        'rot_x': 0.0,
+        'rot_z': 0.0,
+    },
+    {
+        'name': 'HydroElectricity',
+        'path': os.path.join(
+            "models",
+            "gravity-dam",
+            "USACE-3D-22-002-dam.obj"
+        ),
+        'offset': (10.0, 0.0, 0.0),
+        'rot_y': 0.0,
+        'rot_x': 90.0,
+        'rot_z': 0.0,
+    },
+
 ]
 # -------------------------
 
