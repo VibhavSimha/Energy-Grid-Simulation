@@ -14,6 +14,7 @@ import pygame
 from pygame.locals import *
 import moderngl
 from pyrr import Matrix44, Vector3
+from PIL import Image
 
 # -------------------------
 # EDIT THIS: set models and offsets here
@@ -59,12 +60,12 @@ MODELS = [
         'rot_y': 0.0,
         'rot_x': 90.0,
         'rot_z': 0.0,
-    },
-    {
+    },    {
         'name': 'Coal Power Plant',
         'path': os.path.join(
             "models",
             "Thermal",
+            "ImageToStl.com_coal_power_station",
             "coal_power_station.obj"
         ),
         'offset': (7.5, 0.0, 0.0),
@@ -88,15 +89,66 @@ MODELS = [
 ]
 # -------------------------
 
+class MTLLoader:
+    def __init__(self, filepath):
+        self.materials = {}
+        if os.path.exists(filepath):
+            self.load_mtl(filepath)
+    
+    def load_mtl(self, filepath):
+        current_mat = None
+        basedir = os.path.dirname(filepath)
+        
+        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                
+                if line.startswith('newmtl '):
+                    mat_name = line.split()[1]
+                    current_mat = {
+                        'name': mat_name,
+                        'Ka': [1.0, 1.0, 1.0],  # ambient
+                        'Kd': [0.8, 0.8, 0.8],  # diffuse
+                        'Ks': [0.5, 0.5, 0.5],  # specular
+                        'map_Kd': None,
+                    }
+                    self.materials[mat_name] = current_mat
+                elif current_mat:
+                    if line.startswith('Kd '):
+                        parts = line.split()
+                        current_mat['Kd'] = [float(parts[1]), float(parts[2]), float(parts[3])]
+                    elif line.startswith('Ka '):
+                        parts = line.split()
+                        current_mat['Ka'] = [float(parts[1]), float(parts[2]), float(parts[3])]
+                    elif line.startswith('Ks '):
+                        parts = line.split()
+                        current_mat['Ks'] = [float(parts[1]), float(parts[2]), float(parts[3])]
+                    elif line.startswith('map_Kd '):
+                        tex_path = line.split(None, 1)[1]
+                        # Handle both forward and backslashes
+                        tex_path = tex_path.replace('\\', os.sep).replace('/', os.sep)
+                        full_path = os.path.join(basedir, tex_path)
+                        if os.path.exists(full_path):
+                            current_mat['map_Kd'] = full_path
+                        else:
+                            print(f"[MTL] Warning: texture not found: {full_path}")
+
+
 class OBJLoader:
     def __init__(self, filepath):
         self.vertices = []
         self.texcoords = []
         self.normals = []
         self.faces = []
+        self.materials = {}
+        self.current_material = None
         self.load_obj(filepath)
 
     def load_obj(self, filepath):
+        basedir = os.path.dirname(filepath)
+        
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 line = line.strip()
@@ -112,6 +164,15 @@ class OBJLoader:
                 elif line.startswith('vn '):
                     parts = line.split()
                     self.normals.append([float(parts[1]), float(parts[2]), float(parts[3])])
+                elif line.startswith('mtllib '):
+                    mtl_file = line.split(None, 1)[1]
+                    mtl_path = os.path.join(basedir, mtl_file)
+                    mtl_loader = MTLLoader(mtl_path)
+                    self.materials.update(mtl_loader.materials)
+                    print(f"[OBJ] Loaded {len(mtl_loader.materials)} materials from {mtl_file}")
+                elif line.startswith('usemtl '):
+                    mat_name = line.split()[1]
+                    self.current_material = mat_name
                 elif line.startswith('f '):
                     parts = line.split()[1:]
                     face = []
@@ -121,31 +182,51 @@ class OBJLoader:
                         vt_idx = int(vals[1]) - 1 if len(vals) > 1 and vals[1] else None
                         vn_idx = int(vals[2]) - 1 if len(vals) > 2 and vals[2] else None
                         face.append((v_idx, vt_idx, vn_idx))
-                    self.faces.append(face)
+                    self.faces.append((face, self.current_material))
 
-    def get_vertex_data(self):
-        """Return numpy float32 array: pos(3), normal(3), tex(2) per vertex (triangulated)"""
+    def get_vertex_data_by_material(self):
+        """Return dict of {material_name: numpy float32 array} for pos(3), normal(3), tex(2), color(3) per vertex"""
         if not self.normals:
             self.normals = [[0.0, 1.0, 0.0]]
         if not self.texcoords:
             self.texcoords = [[0.0, 0.0]]
 
-        out = []
-        for face in self.faces:
+        material_data = {}
+        
+        for face_data in self.faces:
+            face, mat_name = face_data
             if len(face) < 3:
                 continue
+            
+            # Get material color (default white if no material)
+            if mat_name and mat_name in self.materials:
+                mat_color = self.materials[mat_name]['Kd']
+            else:
+                mat_color = [0.8, 0.8, 0.8]
+            
+            if mat_name not in material_data:
+                material_data[mat_name] = []
+            
             for i in range(1, len(face) - 1):
                 tri = (face[0], face[i], face[i+1])
                 for (v_idx, vt_idx, vn_idx) in tri:
                     pos = self.vertices[v_idx] if (v_idx is not None and 0 <= v_idx < len(self.vertices)) else [0.0, 0.0, 0.0]
                     nrm = self.normals[vn_idx] if (vn_idx is not None and 0 <= vn_idx < len(self.normals)) else [0.0, 1.0, 0.0]
                     tex = self.texcoords[vt_idx] if (vt_idx is not None and 0 <= vt_idx < len(self.texcoords)) else [0.0, 0.0]
-                    out.extend(pos)
-                    out.extend(nrm)
-                    out.extend(tex)
-        if not out:
-            return np.zeros((0,), dtype='f4')
-        return np.array(out, dtype='f4')
+                    material_data[mat_name].extend(pos)
+                    material_data[mat_name].extend(nrm)
+                    material_data[mat_name].extend(tex)
+                    material_data[mat_name].extend(mat_color)
+        
+        # Convert to numpy arrays
+        result = {}
+        for mat_name, data in material_data.items():
+            if data:
+                result[mat_name] = np.array(data, dtype='f4')
+            else:
+                result[mat_name] = np.zeros((0,), dtype='f4')
+        
+        return result
 
 
 class ModelInstance:
@@ -158,9 +239,8 @@ class ModelInstance:
         self.rot_y = float(config.get('rot_y', 0.0))
         self.rot_z = float(config.get('rot_z', 0.0))
         self.rot_x = float(config.get('rot_x', 0.0))
-        self.vbo = None
-        self.vao = None
-        self.vertex_count = 0
+        self.material_parts = []  # list of (vao, vertex_count, material_name, texture)
+        self.textures = {}  # dict of{texture_path: moderngl.Texture}
         self.model_matrix = Matrix44.identity(dtype='f4')
         self.loaded = False
         self.load()
@@ -168,10 +248,15 @@ class ModelInstance:
     def load(self):
         # release previous resources
         try:
-            if self.vao is not None:
-                self.vao.release()
-            if self.vbo is not None:
-                self.vbo.release()
+            for item in self.material_parts:
+                vao = item[0]
+                if vao is not None:
+                    vao.release()
+            self.material_parts.clear()
+            for tex in self.textures.values():
+                if tex is not None:
+                    tex.release()
+            self.textures.clear()
         except Exception:
             pass
 
@@ -181,39 +266,80 @@ class ModelInstance:
             return
 
         loader = OBJLoader(self.path)
-        data = loader.get_vertex_data()  # flat float32 array, stride = 8 floats
-        if data.size == 0:
+        material_buffers = loader.get_vertex_data_by_material()
+        
+        if not material_buffers:
             print(f"[ModelInstance] Warning: no vertex data in: {self.path}")
             self.loaded = False
             return
 
-        # number of vertices (triangulated)
-        full_verts = data.reshape(-1, 8)
-        self.vertex_count = full_verts.shape[0]
+        # Load textures for materials that have them
+        for mat_name, mat_data in loader.materials.items():
+            tex_path = mat_data.get('map_Kd')
+            if tex_path and tex_path not in self.textures:
+                try:
+                    img = Image.open(tex_path).convert('RGB')
+                    img = img.transpose(Image.FLIP_TOP_BOTTOM)
+                    texture = self.ctx.texture(img.size, 3, img.tobytes())
+                    texture.build_mipmaps()
+                    self.textures[tex_path] = texture
+                    print(f"[ModelInstance] Loaded texture: {os.path.basename(tex_path)}")
+                except Exception as e:
+                    print(f"[ModelInstance] Failed to load texture {tex_path}: {e}")
+                    self.textures[tex_path] = None
 
-        # First attempt: create VBO using full layout (pos,norm,tex)
-        # and bind to shader attributes (in_position,in_normal,in_texcoord)
-        # If shader doesn't have in_texcoord the call will raise KeyError.
-        try:
-            self.vbo = self.ctx.buffer(data.tobytes())
-            self.vao = self.ctx.simple_vertex_array(self.prog, self.vbo, 'in_position', 'in_normal', 'in_texcoord')
-            print(f"[ModelInstance] VAO created with pos+norm+tex for {self.path}")
-        except KeyError:
-            # Shader doesn't have in_texcoord (optimized away). Create compact buffer with pos+normal only.
-            print(f"[ModelInstance] shader has no 'in_texcoord'; creating compact pos+normal buffer for {self.path}")
-            compact = full_verts[:, :6].astype('f4').tobytes()  # keep pos(3) + norm(3)
-            # release the previous vbo if created partially
+        # Create VAO for each material
+        total_verts = 0
+        for mat_name, data in material_buffers.items():
+            if data.size == 0:
+                continue
+            
+            # Get texture for this material
+            mat_texture = None
+            if mat_name and mat_name in loader.materials:
+                tex_path = loader.materials[mat_name].get('map_Kd')
+                if tex_path and tex_path in self.textures:
+                    mat_texture = self.textures[tex_path]
+            
+            # data layout: pos(3) + normal(3) + tex(2) + color(3) = 11 floats per vertex
+            full_verts = data.reshape(-1, 11)
+            vertex_count = full_verts.shape[0]
+            total_verts += vertex_count
+            
             try:
-                if self.vbo is not None:
-                    self.vbo.release()
-            except Exception:
-                pass
-            self.vbo = self.ctx.buffer(compact)
-            # Now create VAO for two attributes; this matches stride=6 floats
-            self.vao = self.ctx.simple_vertex_array(self.prog, self.vbo, 'in_position', 'in_normal')
-            print(f"[ModelInstance] VAO created with pos+norm (compact) for {self.path}")
+                vbo = self.ctx.buffer(data.tobytes())
+                vao = self.ctx.simple_vertex_array(
+                    self.prog, vbo, 
+                    'in_position', 'in_normal', 'in_texcoord', 'in_color'
+                )
+                self.material_parts.append((vao, vertex_count, mat_name, mat_texture))
+                print(f"[ModelInstance] Created VAO for material '{mat_name}': {vertex_count} vertices, texture={mat_texture is not None}")
+            except KeyError as e:
+                # Shader doesn't have all attributes - try without in_texcoord
+                print(f"[ModelInstance] Shader missing attribute: {e}, trying compact buffer")
+                # Extract pos(3) + norm(3) + color(3), skipping tex(2) at columns 6-7
+                compact_verts = np.hstack([
+                    full_verts[:, 0:6],   # pos(3) + norm(3)
+                    full_verts[:, 8:11]   # color(3), skip tex at 6:8
+                ]).astype('f4')
+                compact = compact_verts.tobytes()
+                try:
+                    if 'vbo' in locals():
+                        vbo.release()
+                except:
+                    pass
+                vbo = self.ctx.buffer(compact)
+                vao = self.ctx.simple_vertex_array(
+                    self.prog, vbo,
+                    'in_position', 'in_normal', 'in_color'
+                )
+                self.material_parts.append((vao, vertex_count, mat_name, mat_texture))
+                print(f"[ModelInstance] Created compact VAO for material '{mat_name}': {vertex_count} vertices")
 
-        # compute center & scale
+        if total_verts == 0:
+            print(f"[ModelInstance] Warning: no vertices loaded from: {self.path}")
+            self.loaded = False
+            return        # compute center & scale
         if len(loader.vertices) > 0:
             verts_arr = np.array(loader.vertices, dtype='f4')
             min_p = verts_arr.min(axis=0)
@@ -237,13 +363,20 @@ class ModelInstance:
         self.model_matrix = (T_offset * S * rot * T_center).astype('f4')
 
         self.loaded = True
-        print(f"[ModelInstance] Loaded '{self.path}' : {self.vertex_count} verts, offset={self.offset}, rot_y={self.rot_y}")
+        print(f"[ModelInstance] Loaded '{self.path}' : {total_verts} total verts, {len(self.material_parts)} materials, offset={self.offset}, rot_y={self.rot_y}")
 
     def render(self):
         if not self.loaded:
             return
         self.prog['model'].write(self.model_matrix.astype('f4').tobytes())
-        self.vao.render(mode=moderngl.TRIANGLES)
+        for vao, vertex_count, mat_name, mat_texture in self.material_parts:
+            # Bind texture if available
+            if mat_texture is not None:
+                mat_texture.use(0)
+                self.prog['use_texture'].value = True
+            else:
+                self.prog['use_texture'].value = False
+            vao.render(mode=moderngl.TRIANGLES)
 
 
 class MultiModelViewer:
@@ -267,25 +400,34 @@ class MultiModelViewer:
 
                 in vec3 in_position;
                 in vec3 in_normal;
-                in vec2 in_texcoord; // may be optimized away by driver if unused
+                in vec2 in_texcoord;
+                in vec3 in_color;
 
                 out vec3 v_normal;
                 out vec3 v_world_pos;
+                out vec3 v_color;
+                out vec2 v_texcoord;
 
                 void main() {
                     vec4 world_pos = model * vec4(in_position, 1.0);
                     gl_Position = projection * view * world_pos;
                     v_world_pos = world_pos.xyz;
                     v_normal = mat3(model) * in_normal;
+                    v_color = in_color;
+                    v_texcoord = in_texcoord;
                 }
             """,
             fragment_shader="""
                 #version 330
                 in vec3 v_normal;
                 in vec3 v_world_pos;
+                in vec3 v_color;
+                in vec2 v_texcoord;
 
                 uniform vec3 light_pos;
                 uniform vec3 camera_pos;
+                uniform bool use_texture;
+                uniform sampler2D tex;
 
                 out vec4 f_color;
 
@@ -297,8 +439,15 @@ class MultiModelViewer:
                     vec3 R = reflect(-L, N);
                     float spec = pow(max(dot(V, R), 0.0), 24.0);
                     float ambient = 0.25;
-                    vec3 base = vec3(0.85, 0.85, 0.88);
-                    vec3 color = base * (ambient + 0.7 * diff) + vec3(1.0) * spec * 0.35;
+                    
+                    vec3 base_color;
+                    if (use_texture) {
+                        base_color = texture(tex, v_texcoord).rgb;
+                    } else {
+                        base_color = v_color;
+                    }
+                    
+                    vec3 color = base_color * (ambient + 0.7 * diff) + vec3(1.0) * spec * 0.35;
                     f_color = vec4(color, 1.0);
                 }
             """
